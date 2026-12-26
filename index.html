@@ -194,6 +194,7 @@
     font-family: "Ukl Mono", monospace; font-weight: 700; color: var(--turq); line-height: 1; white-space: pre;
   }
   html.atop .ch { will-change: transform, opacity; }                /* стая плывёт только на первых экранах */
+  @media (max-width: 760px) { html.atop .ch { will-change: auto; } }   /* телефон: без сотен отдельных слоёв — стайка не заедает */
   .bed span { will-change: transform, opacity; }
   .bed { position: absolute; left: 0; right: 0; bottom: 0; height: 0; z-index: 0; pointer-events: none; }
   .bed span { opacity: .4; }                            /* останки других рыб на дне */
@@ -586,7 +587,7 @@ const PW = 467;                                  // полоса набора к
     { const now = performance.now(), dt = lampT ? Math.min(.1, (now - lampT) / 1000) : 1; lampT = now;
       if (lampS === null || !lightOff) lampS = S; else lampS += (S - lampS) * (1 - Math.exp(-dt * 7));
       if (Math.abs(S - lampS) < .4) lampS = S; else if (!lampRaf) lampRaf = requestAnimationFrame(() => { lampRaf = 0; lampRender(); }); }
-    const f = parseFloat(getComputedStyle(lampEl).fontSize), cw = f * .602;
+    const f = (NARROW.matches && parseFloat(lampEl.style.fontSize)) || parseFloat(getComputedStyle(lampEl).fontSize), cw = f * .602;
     const G = canvas.offsetTop + gate.end, figW = BIG_W * cw;
     // правый край дуги удочки — там же, где стояла стойка торшера (94% ширины); рыба под ней — за нижним краем
     // лампочка — повыше и ближе к правому краю; дуга удочки уходит за край страницы
@@ -831,8 +832,9 @@ const PW = 467;                                  // полоса набора к
       return { x, y, rot };
     }
     function render() {
-      const S = scrollY, H = VH;
+      const S = scrollY, H = VH, lite = NARROW.matches, top = lite ? canvas.offsetTop : 0;
       for (const d of items) {
+        if (lite && Math.abs(top + d.y - S - H / 2) > H * 3) continue;   // телефон: далеко от экрана — не пересчитываем
         const { x, y, rot } = at(d, S, H);
         d.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${rot.toFixed(1)}deg)`;
       }
@@ -1267,7 +1269,7 @@ const PW = 467;                                  // полоса набора к
     }
 
     function render() {
-      const S = scrollY;
+      const S = scrollY, lite = NARROW.matches;
       for (const c of chars) {
         let x, y, rot = 0, op = 1;
         if (!c.broken || S < c.sb) {
@@ -1294,6 +1296,16 @@ const PW = 467;                                  // полоса набора к
                 * smooth(clamp((S - c.sb) / (.2 * H), 0, 1));
           op = 1 - (1 - ALPHA) * smooth(clamp((S - c.sb) / (.25 * H), 0, 1));   // становится полупрозрачным
         }
+        if (lite) {
+          // телефон: знак за краем экрана не трогаем, а на месте — переписываем, только если он сдвинулся
+          const off = op <= 0 || x < -fs * 4 || x > W + fs * 2 || y < -fs * 3 || y > H + fs * 3;
+          if (off) { if (!c._off) { c._off = true; c.el.style.visibility = "hidden"; } continue; }
+          if (c._off) { c._off = false; c.el.style.visibility = ""; }
+          const tr = `translate3d(${x.toFixed(1)}px, ${(y - fs * .5).toFixed(1)}px, 0) rotate(${rot.toFixed(1)}deg)`, o2 = op.toFixed(3);
+          if (tr !== c._tr) { c._tr = tr; c.el.style.transform = tr; }
+          if (o2 !== c._op) { c._op = o2; c.el.style.opacity = o2; }
+          continue;
+        }
         c.el.style.opacity = op;
         c.el.style.transform = `translate3d(${x.toFixed(1)}px, ${(y - fs * .5).toFixed(1)}px, 0) rotate(${rot.toFixed(1)}deg)`;
       }
@@ -1315,6 +1327,7 @@ const PW = 467;                                  // полоса набора к
     function measure(fs) {
       layer.textContent = ""; spots = [];
       const W = canvas.clientWidth, H = VH, cr = canvas.getBoundingClientRect(), m = fs * 1.2;
+      const slotMode = NARROW.matches && photoSlots.length > 0;        // телефон: у каждой картинки своя пустота между кусочками текста
       // занято: каждый блок текста целиком (с датой и вдохами — строки внутри него сжимаются и расширяются) и каждый символ узора
       const busy = [];
       const add = (r) => r.width && busy.push([r.left - cr.left - m, r.top - cr.top - m, r.right - cr.left + m, r.bottom - cr.top + m]);
@@ -1352,7 +1365,7 @@ const PW = 467;                                  // полоса набора к
           const o = list[k]; let got = null;
           const first = o === imgs[0], stairs = o === imgs[26];    // первая и лестница — узкие высокие, их делаем крупнее
           const mini = o.mini && !first && !stairs;
-          const top = NARROW.matches ? (mini ? .4 : .62) : mini ? .11 : .26, bot = NARROW.matches ? (mini ? .26 : .36) : mini ? .055 : .09;
+          const top = slotMode ? (mini ? .4 : .62) : mini ? .11 : .26, bot = slotMode ? (mini ? .26 : .36) : mini ? .055 : .09;
           for (let size = top; size >= bot && !got; size -= .015) {
             let w = W * size, h = w * o.h / o.w;
             const hMax = H * (first ? .52 : stairs ? .62 : mini ? .17 : .4);
@@ -1376,17 +1389,21 @@ const PW = 467;                                  // полоса набора к
       { let sd6 = 77; imgs.forEach(o => o.mini = ((sd6 = (sd6 * 1664525 + 1013904223) >>> 0) / 4294967296) < .45); }
       const last = angler.bottom - H;
       let placed;
-      if (NARROW.matches && photoSlots.length) {
+      if (slotMode) {
         // узкий экран: каждая картинка — в своей пустоте между кусочками текста, крупно, по порядку книги
         placed = [];
         const fill = (list, slots) => {
           const n = Math.min(list.length, slots.length);
           for (let k = 0; k < n; k++) {
             const [y0, y1] = slots[Math.floor(k * slots.length / n)], o = list[k], hMax = y1 - y0 - 2 * m;
-            let w = W * (o.mini ? .46 : .66), h = w * o.h / o.w; if (h > hMax) { h = hMax; w = h * o.w / o.h; }
-            let x = r2() * Math.max(1, W - w);
-            for (let t = 0; t < 30 && !freeDeep(x, y0 + (y1 - y0 - h) / 2, w, h); t++) x = r2() * Math.max(1, W - w);   // не поверх останков
-            placed.push([o, [x, y0 + (y1 - y0 - h) / 2, w, h]]);
+            // размер — разный: мелкие 22–40% ширины, обычные 36–68%; место — то ближе к левому краю, то к правому, не по центру
+            let w = W * (o.mini ? .22 + r2() * .18 : .36 + r2() * .32), h = w * o.h / o.w; if (h > hMax) { h = hMax; w = h * o.w / o.h; }
+            const side = (k + (list === DARK ? 1 : 0)) % 2, room = Math.max(1, W - w);
+            const pickX = () => side ? room * (.62 + r2() * .38) : room * r2() * .38;
+            const pickY = () => y0 + m + r2() * Math.max(0, y1 - y0 - 2 * m - h);
+            let x = pickX(), y = pickY();
+            for (let t = 0; t < 30 && !freeDeep(x, y, w, h); t++) { x = pickX(); y = pickY(); }   // не поверх останков
+            placed.push([o, [x, y, w, h]]);
           }
         };
         fill(LIGHT, photoSlots.filter(q => q[1] < gate.end - H * .2));
@@ -1394,20 +1411,21 @@ const PW = 467;                                  // полоса набора к
       } else placed = [...spread(LIGHT, H * 1.6, gate.end - H * 1.05), ...spread(DARK, gate.end + gate.scene + H * 1.1, last - H * .95)];   // начинают появляться позже   // начинают появляться позже
       if (LAST) {                                                 // перед последним экраном, в левой части страницы
         let got = null;
-        for (let size = NARROW.matches ? .6 : .22; size >= (NARROW.matches ? .34 : .1) && !got; size -= .015) {
+        if (slotMode) placed.forEach(([, [x, y, w, h]]) => busy.push([x - m, y - m, x + w + m, y + h + m]));   // последняя — не поверх других
+        for (let size = slotMode ? .6 : .22; size >= (slotMode ? .34 : .1) && !got; size -= .015) {
           let w = W * size, h = w * LAST.h / LAST.w; if (h > H * .42) { h = H * .42; w = h * LAST.w / LAST.h; }
           for (let t = 0; t < 80 && !got; t++) {
             const x = W * .03 + r2() * Math.max(1, W * .42 - w), y = last - H * .53 + (r2() - .5) * H * .25 - h / 2;
             if (free(x, y, w, h)) got = [x, y, w, h];
           }
         }
-        if (!got && NARROW.matches)                              // узкий экран: ищем пустоту повыше, у левого края
+        if (!got && slotMode)                                    // узкий экран: ищем пустоту повыше, у левого края
           for (let size = .5; size >= .26 && !got; size -= .04) {
             const w = W * size, h = w * LAST.h / LAST.w;
             for (let y = last - H * .25 - h; y > last - H * 2.2 && !got; y -= 12)
               for (const x of [W * .03, W * .2, W * .4]) if (!got && x + w <= W && free(x, y, w, h)) got = [x, y, w, h];
           }
-        if (!got) { const w = W * (NARROW.matches ? .45 : .14), h = w * LAST.h / LAST.w; got = [W * .05, last - H * .53 - h / 2, w, h]; }
+        if (!got) { const w = W * (slotMode ? .45 : .14), h = w * LAST.h / LAST.w; got = [W * .05, last - H * .53 - h / 2, w, h]; }
         placed.push([LAST, got]);
       }
       // номера — по порядку появления в лонгриде (сверху вниз); по ним же собирается список источников
@@ -1498,13 +1516,15 @@ const PW = 467;                                  // полоса набора к
 
   let tick = false;
   addEventListener("scroll", () => {
-    srcsEl.classList.toggle("away", scrollY < document.documentElement.scrollHeight - VH * 1.6);
+    if (!NARROW.matches) srcsEl.classList.toggle("away", scrollY < document.documentElement.scrollHeight - VH * 1.6);
     coverFade();
     coverHook.kick();
     syncIntro();
     flash.onScroll();
     scrollText();
-    if (!tick) { tick = true; requestAnimationFrame(() => { tick = false; fish.render(); angler.render(); lampRender(); deep.render(); settle.render(); }); }
+    if (!tick) { tick = true; requestAnimationFrame(() => { tick = false;
+      if (NARROW.matches) srcsEl.classList.toggle("away", scrollY < document.documentElement.scrollHeight - VH * 1.6);
+      fish.render(); angler.render(); lampRender(); deep.render(); settle.render(); }); }
   }, { passive: true });
   let rt, lastW = innerWidth;
   addEventListener("resize", () => {
