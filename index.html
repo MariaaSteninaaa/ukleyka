@@ -832,9 +832,8 @@ const PW = 467;                                  // полоса набора к
       return { x, y, rot };
     }
     function render() {
-      const S = scrollY, H = VH, lite = NARROW.matches, top = lite ? canvas.offsetTop : 0;
+      const S = scrollY, H = VH;
       for (const d of items) {
-        if (lite && Math.abs(top + d.y - S - H / 2) > H * 3) continue;   // телефон: далеко от экрана — не пересчитываем
         const { x, y, rot } = at(d, S, H);
         d.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${rot.toFixed(1)}deg)`;
       }
@@ -1204,13 +1203,18 @@ const PW = 467;                                  // полоса набора к
       const lo = H * .09 + parseFloat(getComputedStyle(title).fontSize) + fs * 3, hi = blocks[0].el.offsetTop - fs * 3;
       coverHook.build(fs, lo, hi, v, title.offsetTop + title.offsetHeight / 2);
       const step = fs * 1.7, nRows = Math.max(1, Math.floor((hi - lo) / step) + 1), queue = new Array(nRows).fill(0);
+      const rowStart = new Array(nRows).fill(-Infinity), rowLen = new Array(nRows).fill(0);
       for (let k = 0; k < N_FISH; k++) {
         const q = k / (N_FISH - 1);
         const lvl = clamp(Math.round(q * (FISH.length - 1) + gauss() * 1.4), 0, FISH.length - 1);
         const str = FISH[lvl], n = str.length;
-        const start = s0 + span * q + (rnd() - .5) * .05 * H;
+        let start = s0 + span * q + (rnd() - .5) * .05 * H;
         // ряд между названием и надписью про стенку: гуще к середине, как стайка
         const row = clamp(Math.round((nRows - 1) * (.5 + gauss() * .2)), 0, nRows - 1);
+        if (NARROW.matches) {                                         // телефон: рыбки одного ряда не налезают друг на друга
+          start = Math.max(start, rowStart[row] + (rowLen[row] + cw * 1.2) / v);
+          rowStart[row] = start; rowLen[row] = n * cw;
+        }
         const lane = lo + row * step + (rnd() - .5) * fs * .3;
         const stopHead = -cw - queue[row];                            // где встанет «нос» рыбки (от стенки; стенка — ниже)
         queue[row] += n * cw + cw * (.6 + rnd() * 1.4);              // следующая в этом ряду встанет за её хвостом
@@ -1268,17 +1272,24 @@ const PW = 467;                                  // полоса набора к
       render();
     }
 
+    let sS = null, sT = 0, sRaf = 0;
     function render() {
-      const S = scrollY, lite = NARROW.matches;
+      const raw = scrollY, lite = NARROW.matches; let S = raw;
+      if (lite) {
+        const now = performance.now(), dt = sT ? Math.min(.1, (now - sT) / 1000) : 1; sT = now;
+        if (sS === null || Math.abs(raw - sS) > H * 2) sS = raw; else sS += (raw - sS) * (1 - Math.exp(-dt * 9));
+        if (Math.abs(raw - sS) < .4) sS = raw; else if (!sRaf) sRaf = requestAnimationFrame(() => { sRaf = 0; render(); });
+      }
       for (const c of chars) {
         let x, y, rot = 0, op = 1;
+        if (lite && !(c.broken && raw >= c.sb)) S = sS; else S = raw;       // телефон: целые рыбки — по сглаженной прокрутке
         if (!c.broken || S < c.sb) {
           const free = c.x0 + (S - c.start) * c.v, d = free - c.stop;
           // доплыла до стенки: лёгкий отскок от удара и покой
           x = d < 0 ? free : c.stop - Math.sin(Math.PI * Math.min(1, d / (.1 * W))) * cw * .9;
           // надпись появилась — плывёт дальше, разгоняясь, и уходит за правый край
           if (S > c.go) { const g = S - c.go, A = .25 * H; x = c.stop + c.v * (g < A ? g * g / (2 * A) : g - A / 2); }
-          y = c.lane + Math.sin(x * .012 + c.wob) * fs * .18 - Math.max(0, S - pinEnd);
+          y = c.lane + Math.sin(x * .012 + c.wob) * fs * .18 - Math.max(0, raw - pinEnd);
           if (S < c.start) op = 0;
         } else if (!c.keep) {                                         // растворяется в воде
           const t = clamp((S - c.sb) / (.18 * H), 0, 1);
