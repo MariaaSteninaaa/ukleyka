@@ -40,6 +40,7 @@
   }
   .credits.side { align-items: flex-start; }
   .credits.side dt { text-align: left; }                 /* колонка под лампочкой — всё по одному левому краю */
+  @media (max-width: 760px) { .credits.side dl > div { grid-template-columns: 5.4em auto; } }   /* телефон: колонка уже, чтобы встать по центру */
   .credits dl { display: grid; gap: .7em; }
   .credits dl > .by { margin-bottom: 1.3em; }            /* «автор текста» — отдельно, с большим интервалом */
   .credits .by dt { position: relative; }
@@ -334,12 +335,30 @@ const PW = 467;                                  // полоса набора к
   // ---------- 2. вёрстка блока: базовые линии и отступы в пунктах книги (10 pt = 1 em) ----------
   const LH = { text: .7, inhale: 2.1, chew: 1, date: 1 };
   const base = L => (L - 1) / 2 + .78;
+  // узкий экран, проза до выключения света: строки одного абзаца (обычный интервал между ними) — одной строкой,
+  // переносы ставит экран; слово, разорванное переносом книги, склеивается
+  function mergeProse(rows) {
+    const LEAD = { text: 7, inhale: 21 }, out = [];
+    for (const r of rows) {
+      const pv = out[out.length - 1];
+      if (pv && r.i.length === 1 && pv.i.length === 1 && r.k === pv.k && LEAD[r.k] && Math.abs(r.dy - LEAD[r.k]) < .6
+          && !(r.vmarks || r.marks).length && !pv.after) {
+        const a = pv.i[0][1], t = r.i[0][1];
+        pv.i[0][1] = /[A-Za-zА-Яа-яЁё]-$/.test(a) && /^[а-яё]/.test(t) ? a.slice(0, -1) + t : a + " " + t;
+        if (r.after) pv.after = r.after;
+        continue;
+      }
+      out.push({ ...r, i: r.i.map(it => [...it]) });
+    }
+    return out;
+  }
   function render(b) {
     const el = document.createElement("section"); el.className = "block" + (b === blocks[0] ? " intro" + (scrollY >= T_WALL ? " on" : "") : "");
     const xs = b.rows.flatMap(r => r.i.map(it => it[0] * PW / 100));
     const x0 = Math.min(...xs);                                   // левый край блока
     let prevL = null; const markRows = []; b.rowEls = [];
-    for (const r of b.rows) {
+    const prose = NARROW.matches && blocks.indexOf(b) <= SPLIT;
+    for (const r of (prose ? mergeProse(b.rows) : b.rows)) {
       const L = LH[r.k] || 1, row = document.createElement("div");
       row.className = "row k-" + r.k + (r.i.length > 1 ? " multi" : " single");
       row.dataset.seg = r.seg;
@@ -439,6 +458,7 @@ const PW = 467;                                  // полоса набора к
       const kBase = baselineAt(kicker, false) - kicker.getBoundingClientRect().top;
       kicker.style.left = (midT - (kicker.offsetWidth - lsK) / 2) + "px";
       kicker.style.top = (top + tBase - asc - GAP - kBase) + "px"; }
+    photoSlots = [];
     blocks.forEach((b, i) => {
       render(b);
       // высота блока вместе со «вдохом» / «выдохом» под последней строкой
@@ -458,8 +478,12 @@ const PW = 467;                                  // полоса набора к
       const air = i === 1 ? H * .45
                 : b.date ? (9 + AIR[i % AIR.length] * 3) * fs * (narrow ? .6 : 1)
                          : (3.4 + AIR[i % AIR.length] * 1.2) * fs * (narrow ? .6 : 1);
+      // узкий экран: текст идёт во всю ширину, и картинкам негде вспыхнуть — перед каждым третьим кусочком
+      // оставляем пустоту под картинку
+      const slot = narrow && i > 1 && i !== SPLIT + 1 && i % (i <= SPLIT ? 2 : 3) === 0 ? H * .45 : 0;
       // каждый следующий кусочек ниже всего предыдущего — вдохи и выдохи идут сверху вниз по порядку
-      const top = Math.max(Math.max(...cols.map(c => bottoms[c])), prevBottom) + air;
+      const prevB = Math.max(Math.max(...cols.map(c => bottoms[c])), prevBottom), top = prevB + air + slot;
+      if (slot) photoSlots.push([prevB + air * .5, prevB + air * .5 + slot]);
       prevBottom = top + b.h;
       b.el.style.left = (c0 * colW + b.dw) + "px"; b.el.style.top = top + "px";   // место под дату слева
       cols.forEach(c => bottoms[c] = top + b.h);
@@ -676,14 +700,28 @@ const PW = 467;                                  // полоса набора к
     lbl2.style.width = "auto"; lbl2.textContent = "выкл."; lbl2.style.width = lbl2.getBoundingClientRect().width.toFixed(1) + "px";
     lbl2.style.textAlign = "left"; lbl2.textContent = txt2;
     let colX = lbl2.getBoundingClientRect().left - cl;
-    const over = colX + crW - (W - 16);                                     // узкий экран: колонка не выходит за край
-    if (over > 0) { lx -= over; colX -= over; lamp2.style.left = lx + "px"; }
+    if (NARROW.matches) {
+      // удочка выглядывает из-за правого края лонгрида, а не висит в воздухе
+      const out = vw + f2 * 2 - lamp2.getBoundingClientRect().right;
+      if (out > 0) { lx += out; lamp2.style.left = lx + "px"; colX = lbl2.getBoundingClientRect().left - cl; }
+      colX = Math.max(0, Math.min(colX, W - crW));                          // подписи — в пределах экрана
+    } else {
+      const over = colX + crW - (W - 16);                                     // колонка не выходит за край
+      if (over > 0) { lx -= over; colX -= over; lamp2.style.left = lx + "px"; }
+    }
     cr.style.left = colX + "px";
     // логотип — ровно по тому же краю (у рисунка внутри svg есть поле слева)
     const logo = cr.querySelector(".logo");
     if (logo) { logo.style.marginLeft = "0px";
       const bb = logo.querySelector("g").getBBox(), vb = logo.viewBox.baseVal;
       logo.style.marginLeft = (-bb.x * logo.getBoundingClientRect().width / vb.width).toFixed(1) + "px"; }
+    // телефон: логотип — по центру страницы, подписи начинаются по тому же левому краю, что и логотип
+    if (NARROW.matches && logo) {
+      const bb = logo.querySelector("g").getBBox(), vb = logo.viewBox.baseVal, k = logo.getBoundingClientRect().width / vb.width;
+      const crW2 = Math.max(...[...cr.children].map(e => e.getBoundingClientRect().width));
+      const lx0 = (W - bb.width * k) / 2;                                    // левый край видимого логотипа
+      cr.style.left = Math.max(0, Math.min(lx0, W - crW2)) + "px";
+    }
     // подписи и логотип — пониже, над самыми останками на дне
     const anyBed = document.querySelector(".angler .bed span"), bf = anyBed ? parseFloat(anyBed.style.fontSize) : 18;
     const lampBottom = bulbTop + (BIG.bulb[0] + 2) * f2 + f2 * 1.6;
@@ -709,7 +747,7 @@ const PW = 467;                                  // полоса набора к
         const g7 = () => { let u = 0; for (let i = 0; i < 6; i++) u += r7(); return (u - 3) / 1.6; };
         const put = (t, x, y, rot, op) => {
           const e = document.createElement("span"); e.textContent = t; e.style.fontSize = bf + "px";
-          x = Math.max(0, Math.min(W - t.length * bcw, x));
+          x = Math.max(0, Math.min(W - t.length * bcw, x)) + (angler.bedOff || 0);
           e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${rot.toFixed(0)}deg)`;
           if (op < 1) e.style.opacity = op.toFixed(2);
           bed.appendChild(e);
@@ -834,10 +872,15 @@ const PW = 467;                                  // полоса набора к
       api.top = top; api.bottom = bedTop + bedH + f * .6;
       // останки: несколько кучек, целые рыбки лежат как попало (кто на боку, кто брюхом вверх) и россыпь отдельных символов
       const bed = document.createElement("div"); bed.className = "bed"; layer.appendChild(bed);
+      // дно — во всю ширину экрана, от самого левого края (без полей лонгрида)
+      const bOff = NARROW.matches ? canvas.getBoundingClientRect().left : 0; api.bedOff = bOff;
+      if (bOff) { bed.style.left = -bOff + "px"; bed.style.right = -bOff + "px"; W = W + 2 * bOff; }
       let sd4 = 2718; const r4 = () => ((sd4 = (sd4 * 1664525 + 1013904223) >>> 0) / 4294967296);
       const g4 = () => { let u = 0; for (let i = 0; i < 6; i++) u += r4(); return (u - 3) / 1.6; };
       const floor = api.bottom - f * .6;
-      const pits = Array.from({ length: 7 }, (_, i) => ({ x: W * (.06 + .88 * (i + .2 + r4() * .6) / 7), w: W * (.03 + r4() * .04) }));
+      const e0 = bOff ? .01 : .06, e1 = bOff ? .94 : .88;
+      const pits = Array.from({ length: 7 }, (_, i) => ({ x: W * (e0 + e1 * (i + .2 + r4() * .6) / 7), w: W * (.03 + r4() * .04) }));
+      if (bOff) pits[0].x = W * .015;                               // первая кучка — у самого края
       const add = (txt, x, y, rot, op) => {
         const e = document.createElement("span"); e.textContent = txt; e.style.fontSize = f + "px";
         e.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) rotate(${rot.toFixed(0)}deg)`;
@@ -897,6 +940,7 @@ const PW = 467;                                  // полоса набора к
     }
   }
   let zoneTop = 0;
+  let photoSlots = [];                    // узкий экран: пустоты под картинки между кусочками текста (от — до, по высоте страницы)
   // ---------- 4. текст по прокрутке: строка проявляется у нижнего края средним набором и, поднимаясь, становится вдохом или выдохом ----------
   const APPEAR = [.8, .64];              // доли высоты экрана: начало и конец проявления строки
   const MORPH  = [.74, .3];             // начало и конец превращения среднего набора во вдох / выдох
@@ -922,6 +966,15 @@ const PW = 467;                                  // полоса набора к
   }
   function measureLines() {             // базовые места строк — в «объёмном» виде, до прокрутки
     lines = []; marksL = [];
+    if (NARROW.matches && blocks[0] && blocks[0].rowEls) {
+      const fs0 = parseFloat(getComputedStyle(blocks[0].el).fontSize);
+      blocks[0].rowEls.forEach(row => {
+        if (!row.classList.contains("single")) return;
+        row.style.transition = "none"; row.style.setProperty("--p", row.classList.contains("k-inhale") ? 1 : 0);
+        if (row.offsetHeight > parseFloat(getComputedStyle(row).lineHeight) * 1.5) freezeBreaks(row, fs0);
+        row.style.removeProperty("--p"); void row.offsetHeight; row.style.transition = "";
+      });
+    }
     blocks.forEach((b, i) => {
       if (i === 0) return;
       const date = b.el.querySelector(".date");
@@ -1157,7 +1210,7 @@ const PW = 467;                                  // полоса набора к
         // ряд между названием и надписью про стенку: гуще к середине, как стайка
         const row = clamp(Math.round((nRows - 1) * (.5 + gauss() * .2)), 0, nRows - 1);
         const lane = lo + row * step + (rnd() - .5) * fs * .3;
-        const stopHead = wall - cw - queue[row];                      // где встанет «нос» рыбки
+        const stopHead = -cw - queue[row];                            // где встанет «нос» рыбки (от стенки; стенка — ниже)
         queue[row] += n * cw + cw * (.6 + rnd() * 1.4);              // следующая в этом ряду встанет за её хвостом
         const x0 = -n * cw - 20 - rnd() * W * .04, vv = v, wob = rnd() * 6.28;
         // распад усиливается к концу стаи; единичные рыбки уплывают целыми
@@ -1182,9 +1235,18 @@ const PW = 467;                                  // полоса набора к
             c.rot = (rnd() - .5) * 160; c.rock = 14 + rnd() * 24; c.rfr = 6 + rnd() * 8; c.rph = rnd() * 6.28;
             c.pace = .8 + rnd() * .4;                                 // кто-то тонет чуть быстрее
           }
-          c.arrive = start + (c.stop - c.x0) / vv; c.depth = queue[row]; c.fid = k; c.row = row;
+          c.depth = queue[row]; c.fid = k; c.row = row;
           chars.push(c);
         }
+      }
+      // стенка: на широком экране — у надписи про стенку; на узком — так, чтобы вставшая стайка была посередине экрана
+      const qs = queue.filter(q => q > 0), qMid = qs.reduce((a, b) => a + b, 0) / Math.max(1, qs.length);
+      const wallX = NARROW.matches ? Math.min(W - fs, (W + qMid) / 2) : wall;     // середина стайки — посередине экрана
+      chars.forEach(c => { c.stop += wallX; c.arrive = c.start + (c.stop - c.x0) / c.v; });
+      if (NARROW.matches && chars.length) {                            // телефон: вставшая стайка целиком — ровно посередине экрана
+        const lo = Math.min(...chars.map(c => c.stop)), hi = Math.max(...chars.map(c => c.stop)) + cw;
+        const sh = W / 2 - (lo + hi) / 2;
+        chars.forEach(c => { c.stop += sh; c.arrive = c.start + (c.stop - c.x0) / c.v; });
       }
       // все встали → надпись про стенку → рыбки по одной трогаются с места и уплывают:
       // в целом сначала передние, но вперемешку по рядам; в одном ряду задняя никогда не трогается раньше передней
@@ -1262,7 +1324,8 @@ const PW = 467;                                  // полоса набора к
         add({ left: Math.min(...rs.map(r => r.left)), top: Math.min(...rs.map(r => r.top)), right: Math.max(...rs.map(r => r.right)),
               bottom: Math.max(...rs.map(r => r.bottom)), width: 1 });
       });
-      document.querySelectorAll("#pattern span").forEach(e => add(e.getBoundingClientRect()));
+      // узор из обломков: на широком экране картинки его обходят; на узком места мало — обломки под картинкой убираются
+      if (!NARROW.matches) document.querySelectorAll("#pattern span").forEach(e => add(e.getBoundingClientRect()));
       add({ left: cr.left, right: cr.right, top: cr.top + gate.end - H, bottom: cr.top + gate.end + gate.scene, width: 1 });   // вокруг торшера и удильщика — без картинок
       const freeStatic = (x, y, w, h) => !busy.some(b => x < b[2] && x + w > b[0] && y < b[3] && y + h > b[1]);
       // обломки рыб плывут с параллаксом — проверяем, где они будут, пока картинка видна (вспышка вниз и вверх, с запасом)
@@ -1288,7 +1351,8 @@ const PW = 467;                                  // полоса набора к
         for (let yc = from; yc < to && k < list.length; yc += step * (.85 + r2() * .3)) {
           const o = list[k]; let got = null;
           const first = o === imgs[0], stairs = o === imgs[26];    // первая и лестница — узкие высокие, их делаем крупнее
-          const mini = o.mini && !first && !stairs, top = mini ? .11 : .26, bot = mini ? .055 : .09;
+          const mini = o.mini && !first && !stairs;
+          const top = NARROW.matches ? (mini ? .4 : .62) : mini ? .11 : .26, bot = NARROW.matches ? (mini ? .26 : .36) : mini ? .055 : .09;
           for (let size = top; size >= bot && !got; size -= .015) {
             let w = W * size, h = w * o.h / o.w;
             const hMax = H * (first ? .52 : stairs ? .62 : mini ? .17 : .4);
@@ -1300,6 +1364,7 @@ const PW = 467;                                  // полоса набора к
           }
           if (!got) continue;                                     // вокруг нет пустоты — эта же картинка попробует ниже
           out.push([o, got]); k++;
+          if (NARROW.matches) busy.push([got[0] - m, got[1] - m, got[0] + got[2] + m, got[1] + got[3] + m]);   // следующая — не поверх этой
         }
         return out;
       };
@@ -1310,21 +1375,47 @@ const PW = 467;                                  // полоса набора к
       };
       { let sd6 = 77; imgs.forEach(o => o.mini = ((sd6 = (sd6 * 1664525 + 1013904223) >>> 0) / 4294967296) < .45); }
       const last = angler.bottom - H;
-      const placed = [...spread(LIGHT, H * 1.6, gate.end - H * 1.05), ...spread(DARK, gate.end + gate.scene + H * 1.1, last - H * .95)];   // начинают появляться позже
+      let placed;
+      if (NARROW.matches && photoSlots.length) {
+        // узкий экран: каждая картинка — в своей пустоте между кусочками текста, крупно, по порядку книги
+        placed = [];
+        const fill = (list, slots) => {
+          const n = Math.min(list.length, slots.length);
+          for (let k = 0; k < n; k++) {
+            const [y0, y1] = slots[Math.floor(k * slots.length / n)], o = list[k], hMax = y1 - y0 - 2 * m;
+            let w = W * (o.mini ? .46 : .66), h = w * o.h / o.w; if (h > hMax) { h = hMax; w = h * o.w / o.h; }
+            let x = r2() * Math.max(1, W - w);
+            for (let t = 0; t < 30 && !freeDeep(x, y0 + (y1 - y0 - h) / 2, w, h); t++) x = r2() * Math.max(1, W - w);   // не поверх останков
+            placed.push([o, [x, y0 + (y1 - y0 - h) / 2, w, h]]);
+          }
+        };
+        fill(LIGHT, photoSlots.filter(q => q[1] < gate.end - H * .2));
+        fill(DARK, photoSlots.filter(q => q[0] > gate.end + gate.scene && q[1] < last - H * .6));
+      } else placed = [...spread(LIGHT, H * 1.6, gate.end - H * 1.05), ...spread(DARK, gate.end + gate.scene + H * 1.1, last - H * .95)];   // начинают появляться позже   // начинают появляться позже
       if (LAST) {                                                 // перед последним экраном, в левой части страницы
         let got = null;
-        for (let size = .22; size >= .1 && !got; size -= .015) {
+        for (let size = NARROW.matches ? .6 : .22; size >= (NARROW.matches ? .34 : .1) && !got; size -= .015) {
           let w = W * size, h = w * LAST.h / LAST.w; if (h > H * .42) { h = H * .42; w = h * LAST.w / LAST.h; }
           for (let t = 0; t < 80 && !got; t++) {
             const x = W * .03 + r2() * Math.max(1, W * .42 - w), y = last - H * .53 + (r2() - .5) * H * .25 - h / 2;
             if (free(x, y, w, h)) got = [x, y, w, h];
           }
         }
-        if (!got) { const w = W * .14, h = w * LAST.h / LAST.w; got = [W * .05, last - H * .53 - h / 2, w, h]; }
+        if (!got && NARROW.matches)                              // узкий экран: ищем пустоту повыше, у левого края
+          for (let size = .5; size >= .26 && !got; size -= .04) {
+            const w = W * size, h = w * LAST.h / LAST.w;
+            for (let y = last - H * .25 - h; y > last - H * 2.2 && !got; y -= 12)
+              for (const x of [W * .03, W * .2, W * .4]) if (!got && x + w <= W && free(x, y, w, h)) got = [x, y, w, h];
+          }
+        if (!got) { const w = W * (NARROW.matches ? .45 : .14), h = w * LAST.h / LAST.w; got = [W * .05, last - H * .53 - h / 2, w, h]; }
         placed.push([LAST, got]);
       }
       // номера — по порядку появления в лонгриде (сверху вниз); по ним же собирается список источников
       placed.sort((a, b) => a[1][1] - b[1][1]);
+      if (NARROW.matches) document.querySelectorAll("#pattern span").forEach(e => {      // обломки под картинками — прочь
+        const r = e.getBoundingClientRect(), x = r.left - cr.left, y = r.top - cr.top;
+        if (placed.some(([, [px, py, pw, ph]]) => x < px + pw + m && x + r.width > px - m && y < py + ph + m && y + r.height > py - m)) e.remove();
+      });
       const numOf = new Map();
       placed.forEach(([o, [x, y, w, h]], k) => {
         const el = document.createElement("div"); el.className = "ph";
